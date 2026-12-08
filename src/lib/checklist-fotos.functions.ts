@@ -8,7 +8,9 @@ import {
   caminhoDia,
   caminhoTipos,
   caminhoUltimoTipo,
+  alinharAoTipo,
   checklistNovo,
+  hojeBrasilia,
   jidParaEnvio,
   type ChecklistDia,
   type StatusItem,
@@ -138,7 +140,7 @@ export const obterChecklistDia = createServerFn({ method: "POST" })
       encarregado(data.encarregadoId),
     ]);
     return {
-      checklist,
+      checklist: checklist ? alinharAoTipo(checklist, tipos, hojeBrasilia()) : null,
       tipos,
       tipoSugerido: ultimo?.tipo_id ?? null,
       temGrupo: Boolean(jidParaEnvio(enc.grupo_whatsapp_id)),
@@ -187,8 +189,9 @@ export const marcarItensChecklist = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const quem = await exigirAdmin(context);
     const caminho = caminhoDia(data.data, data.encarregadoId);
-    const atual = await lerJson<ChecklistDia>(caminho);
-    if (!atual) throw new Error("Escolha o tipo de serviço do dia antes de marcar.");
+    const [salvo, tipos] = await Promise.all([lerJson<ChecklistDia>(caminho), lerTipos()]);
+    if (!salvo) throw new Error("Escolha o tipo de serviço do dia antes de marcar.");
+    const atual = alinharAoTipo(salvo, tipos, hojeBrasilia());
     const novos = new Map(data.itens.map((i) => [i.id, i.status as StatusItem]));
     atual.itens = atual.itens.map((i) => (novos.has(i.id) ? { ...i, status: novos.get(i.id)! } : i));
     atual.atualizado_em = new Date().toISOString();
@@ -260,9 +263,13 @@ export const checklistsDoDia = createServerFn({ method: "POST" })
       .from(BUCKET)
       .list(`${PASTA_CHECKLIST}/dias/${data.data}`, { limit: 500 });
     const nomes = (arquivos ?? []).filter((a) => a.name.endsWith(".json")).map((a) => a.name);
+    const tipos = await lerTipos();
+    const hoje = hojeBrasilia();
     const checklists = (
       await Promise.all(nomes.map((n) => lerJson<ChecklistDia>(`${PASTA_CHECKLIST}/dias/${data.data}/${n}`)))
-    ).filter((c): c is ChecklistDia => Boolean(c));
+    )
+      .filter((c): c is ChecklistDia => Boolean(c))
+      .map((c) => alinharAoTipo(c, tipos, hoje));
     const { data: encs } = await supabaseAdmin
       .from("encarregados")
       .select("id, nome, grupo_whatsapp_id")

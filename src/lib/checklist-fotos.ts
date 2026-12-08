@@ -24,7 +24,7 @@ export const STATUS: { valor: StatusItem; rotulo: string; curto: string }[] = [
 export type ItemTipo = { id: string; nome: string };
 export type TipoChecklist = { id: string; nome: string; itens: ItemTipo[] };
 
-/** Checklist salvo de um encarregado num dia (guarda os nomes: o histórico não muda se o tipo for editado). */
+/** Checklist salvo de um encarregado num dia. Ao ler, é alinhado ao tipo atual (ver alinharAoTipo). */
 export type ChecklistDia = {
   encarregado_id: string;
   encarregado_nome: string;
@@ -167,6 +167,39 @@ export function checklistNovo(
     enviado_grupo_em: anterior?.enviado_grupo_em ?? null,
   };
 }
+
+/**
+ * Pedido de 08/12: mudança nos itens de um tipo vale para todos os checklists
+ * daquele tipo, inclusive os antigos. O checklist salvo é alinhado ao tipo
+ * atual sempre que é lido: item removido some, item renomeado aparece com o
+ * nome novo (mantém a marcação — o id não muda) e item novo entra como
+ * pendente no dia de hoje e como "não se aplica" em dias anteriores (não
+ * existia na época, não é pendência). Se o tipo foi excluído, fica como está.
+ */
+export function alinharAoTipo(
+  c: ChecklistDia,
+  tipos: TipoChecklist[],
+  hoje: string,
+): ChecklistDia {
+  const tipo = tipos.find((t) => t.id === c.tipo_id);
+  if (!tipo) return c;
+  const porId = new Map(c.itens.map((i) => [i.id, i.status] as const));
+  const porNome = new Map(c.itens.map((i) => [slug(i.nome), i.status] as const));
+  const padrao: StatusItem = c.data < hoje ? "na" : "pendente";
+  return {
+    ...c,
+    tipo_nome: tipo.nome,
+    itens: tipo.itens.map((i) => ({
+      id: i.id,
+      nome: i.nome,
+      status: porId.get(i.id) ?? porNome.get(slug(i.nome)) ?? padrao,
+    })),
+  };
+}
+
+/** AAAA-MM-DD de hoje no horário de Brasília. */
+export const hojeBrasilia = () =>
+  new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
 
 export function contarStatus(c: Pick<ChecklistDia, "itens">) {
   const n = { enviado: 0, pendente: 0, na: 0, inutilizavel: 0 };

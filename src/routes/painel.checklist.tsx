@@ -374,8 +374,9 @@ function EditorTipos() {
   return (
     <div className="space-y-4 max-w-3xl">
       <p className="text-sm text-muted-foreground">
-        Mudanças aqui valem para os próximos checklists. Os dias já preenchidos guardam os itens da
-        época e não mudam.
+        Mudanças aqui valem para todos os checklists do tipo, inclusive os dias já preenchidos: item
+        removido some, item renomeado mantém a marcação e item novo entra como pendente hoje e como
+        "não se aplica" nos dias anteriores.
       </p>
       {tipos.map((t, ti) => (
         <div key={t.id} className="rounded-xl border bg-card p-4 space-y-3">
