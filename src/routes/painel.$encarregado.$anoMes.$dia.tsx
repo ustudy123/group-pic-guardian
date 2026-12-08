@@ -2,7 +2,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useMemo, useRef, useEffect } from "react";
 import JSZip from "jszip";
-import { Download, Loader2, Trash2, Upload, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { Download, Loader2, Trash2, Upload, AlertTriangle, ChevronLeft, ChevronRight, CalendarArrowDown, Check } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { moverFotosDeDia } from "@/lib/fotos-mover.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { useRoles } from "@/lib/use-roles";
 import { ChecklistFotosPainel } from "@/components/checklist-fotos-painel";
@@ -47,7 +50,19 @@ function DiaPage() {
   const [enviando, setEnviando] = useState(false);
   const [removendoId, setRemovendoId] = useState<string | null>(null);
   const [confirmarExcluir, setConfirmarExcluir] = useState<Foto | null>(null);
-  const { isAdmin } = useRoles();
+  const { isAdmin, isQualidade } = useRoles();
+  // Mover fotos para outro dia (pedido de 09/12: fotos do dia anterior
+  // mandadas no dia seguinte). Por padrão sugere o dia anterior.
+  const podeMover = isAdmin || isQualidade;
+  const moverFn = useServerFn(moverFotosDeDia);
+  const [selecionando, setSelecionando] = useState(false);
+  const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
+  const [destino, setDestino] = useState(() => {
+    const d = new Date(`${anoMes}-${dia}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [movendo, setMovendo] = useState(false);
 
   const { data: result, isLoading } = useQuery({
     queryKey: ["fotos-dia", encarregado, dataPasta],
@@ -134,6 +149,38 @@ function DiaPage() {
     } finally {
       setEnviando(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  const alternarSelecao = (id: string) =>
+    setSelecionadas((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  async function moverSelecionadas() {
+    if (!encarregadoId || selecionadas.size === 0) return;
+    if (!destino || destino === dataPasta) {
+      toast.error("Escolha um dia diferente do atual.");
+      return;
+    }
+    setMovendo(true);
+    try {
+      const r = await moverFn({
+        data: { encarregadoId, ids: [...selecionadas], novaData: destino },
+      });
+      const [a, m, d] = destino.split("-");
+      toast.success(`${r.movidas} foto(s) movida(s) para ${d}/${m}/${a}.`);
+      setSelecionadas(new Set());
+      setSelecionando(false);
+      await queryClient.invalidateQueries({ queryKey: ["fotos-dia", encarregado] });
+      await queryClient.invalidateQueries({ queryKey: ["encarregado-fotos", encarregado] });
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setMovendo(false);
     }
   }
 
@@ -298,6 +345,21 @@ function DiaPage() {
               className="hidden"
               onChange={(e) => enviarFotos(e.target.files)}
             />
+            {podeMover && (
+              <button
+                onClick={() => {
+                  setSelecionando((v) => !v);
+                  setSelecionadas(new Set());
+                }}
+                disabled={!encarregadoId || (data?.length ?? 0) === 0}
+                className={`inline-flex items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold disabled:opacity-50 ${
+                  selecionando ? "border-primary bg-primary/10 text-primary" : "border-input bg-background hover:bg-accent"
+                }`}
+              >
+                <CalendarArrowDown size={16} />
+                {selecionando ? "Cancelar seleção" : "Mover para outro dia"}
+              </button>
+            )}
             <button
               onClick={() => fileInputRef.current?.click()}
               disabled={enviando || !encarregadoId}
@@ -344,6 +406,45 @@ function DiaPage() {
           </aside>
         )}
         <div className="space-y-4 min-w-0 lg:col-start-1 lg:row-start-1">
+        {selecionando && (
+          <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 p-3 rounded-xl border border-primary/40 bg-card shadow-sm">
+            <span className="text-sm font-medium">
+              {selecionadas.size === 0
+                ? "Toque nas fotos para selecionar"
+                : `${selecionadas.size} foto(s) selecionada(s)`}
+            </span>
+            <button
+              onClick={() =>
+                setSelecionadas((s) =>
+                  filtradas.every((f) => s.has(f.id)) ? new Set() : new Set(filtradas.map((f) => f.id)),
+                )
+              }
+              className="rounded-md border border-input px-3 py-1.5 text-xs hover:bg-accent"
+            >
+              {filtradas.length > 0 && filtradas.every((f) => selecionadas.has(f.id))
+                ? "Desmarcar todas"
+                : `Selecionar todas (${filtradas.length})`}
+            </button>
+            <div className="flex-1" />
+            <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              Mover para o dia
+              <input
+                type="date"
+                value={destino}
+                onChange={(e) => setDestino(e.target.value)}
+                className="rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground"
+              />
+            </label>
+            <button
+              onClick={moverSelecionadas}
+              disabled={movendo || selecionadas.size === 0}
+              className="inline-flex items-center gap-2 rounded-md bg-primary text-primary-foreground px-4 py-2 text-sm font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              {movendo ? <Loader2 size={16} className="animate-spin" /> : <CalendarArrowDown size={16} />}
+              Mover
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border bg-card">
           <input
             type="text"
@@ -412,9 +513,20 @@ function DiaPage() {
           {filtradas.map((f) => (
             <div
               key={f.id}
-              onClick={() => setAberta(f)}
-              className="group relative aspect-square overflow-hidden rounded-md border bg-muted cursor-pointer"
+              onClick={() => (selecionando ? alternarSelecao(f.id) : setAberta(f))}
+              className={`group relative aspect-square overflow-hidden rounded-md border bg-muted cursor-pointer ${
+                selecionando && selecionadas.has(f.id) ? "ring-4 ring-primary ring-offset-1" : ""
+              }`}
             >
+              {selecionando && (
+                <span
+                  className={`absolute top-2 left-2 z-10 flex h-6 w-6 items-center justify-center rounded-md border-2 ${
+                    selecionadas.has(f.id) ? "border-primary bg-primary text-primary-foreground" : "border-white bg-black/40"
+                  }`}
+                >
+                  {selecionadas.has(f.id) && <Check size={16} />}
+                </span>
+              )}
               {f.storage_url ? (
                 <img
                   src={f.storage_url}
@@ -427,14 +539,14 @@ function DiaPage() {
                   sem preview
                 </div>
               )}
-              <button
+              {!selecionando && <button
                 onClick={(e) => { e.stopPropagation(); setConfirmarExcluir(f); }}
                 disabled={removendoId === f.id}
                 title="Excluir foto"
                 className="absolute top-2 right-2 z-10 rounded-md bg-black/60 hover:bg-red-600 text-white p-1.5 opacity-0 group-hover:opacity-100 transition disabled:opacity-50"
               >
                 {removendoId === f.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-              </button>
+              </button>}
               <div className="absolute bottom-0 inset-x-0 bg-black/70 text-white text-xs px-2 py-1.5 opacity-0 group-hover:opacity-100 transition flex items-center justify-between gap-2 pointer-events-none">
                 <span className="font-medium">
                   {f.data_envio &&
