@@ -283,10 +283,17 @@ export const checklistsDoDia = createServerFn({ method: "POST" })
     };
   });
 
-/** Dias de um mês que têm algum checklist (para a exportação do mês). */
+/** Dias que têm algum checklist: de um mês ou de um período (exportações em Excel). */
 export const diasComChecklist = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i) => z.object({ anoMes: z.string().regex(/^\d{4}-\d{2}$/) }).parse(i))
+  .inputValidator((i) =>
+    z
+      .union([
+        z.object({ anoMes: z.string().regex(/^\d{4}-\d{2}$/) }),
+        z.object({ de: dataValida, ate: dataValida }),
+      ])
+      .parse(i),
+  )
   .handler(async ({ data, context }) => {
     await exigirAdmin(context);
     const { data: pastas } = await supabaseAdmin.storage
@@ -295,6 +302,9 @@ export const diasComChecklist = createServerFn({ method: "POST" })
     return {
       dias: (pastas ?? [])
         .map((p) => p.name)
-        .filter((n) => n.startsWith(`${data.anoMes}-`) && /^\d{4}-\d{2}-\d{2}$/.test(n)),
+        .filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n))
+        .filter((n) =>
+          "anoMes" in data ? n.startsWith(`${data.anoMes}-`) : n >= data.de && n <= data.ate,
+        ),
     };
   });

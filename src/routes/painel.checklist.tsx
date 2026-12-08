@@ -163,7 +163,8 @@ function VisaoDoDia() {
   const doDia = useServerFn(checklistsDoDia);
   const dias = useServerFn(diasComChecklist);
   const obterTipos = useServerFn(obterTiposChecklist);
-  const [exportando, setExportando] = useState<null | "dia" | "mes">(null);
+  const [exportando, setExportando] = useState<null | "dia" | "mes" | "periodo">(null);
+  const [periodo, setPeriodo] = useState(() => ({ de: `${data.slice(0, 7)}-01`, ate: data }));
 
   const { data: info, isLoading } = useQuery({
     queryKey: ["checklists-do-dia", data],
@@ -178,25 +179,39 @@ function VisaoDoDia() {
     return (info?.encarregados ?? []).filter((e) => !feitos.has(e.id));
   }, [info]);
 
-  const exportar = async (tipo: "dia" | "mes") => {
+  const exportar = async (tipo: "dia" | "mes" | "periodo") => {
     setExportando(tipo);
     try {
       let abas;
+      const br = (d: string) => d.split("-").reverse().join("-");
+      let arquivo = `Checklist de Fotos ${br(data)}.xlsx`;
       if (tipo === "dia") {
         abas = [abaDoDia(data, info?.checklists ?? [], tipos)];
       } else {
-        const { dias: lista } = await dias({ data: { anoMes: data.slice(0, 7) } });
-        if (lista.length === 0) throw new Error("Nenhum checklist preenchido neste mês.");
+        if (tipo === "periodo" && (!periodo.de || !periodo.ate || periodo.de > periodo.ate))
+          throw new Error("Escolha um período válido (a data inicial não pode ser depois da final).");
+        const { dias: lista } = await dias({
+          data: tipo === "mes" ? { anoMes: data.slice(0, 7) } : { de: periodo.de, ate: periodo.ate },
+        });
+        if (lista.length === 0)
+          throw new Error(`Nenhum checklist preenchido ${tipo === "mes" ? "neste mês" : "neste período"}.`);
+        // Período pode atravessar meses: a aba leva dia e mês.
+        const variosMeses = new Set(lista.map((d) => d.slice(0, 7))).size > 1;
         abas = [];
         for (let i = 0; i < lista.length; i++) {
-          toast.loading(`Montando o mês — dia ${i + 1} de ${lista.length}`, { id: "export-checklist" });
+          toast.loading(`Montando — dia ${i + 1} de ${lista.length}`, { id: "export-checklist" });
           const r = await doDia({ data: { data: lista[i] } });
-          abas.push(abaDoDia(lista[i], r.checklists, tipos));
+          const aba = abaDoDia(lista[i], r.checklists, tipos);
+          if (variosMeses) aba.nome = `${lista[i].slice(8, 10)}-${lista[i].slice(5, 7)}`;
+          abas.push(aba);
         }
+        arquivo =
+          tipo === "mes"
+            ? `Checklist de Fotos ${br(data.slice(0, 7))}.xlsx`
+            : `Checklist de Fotos ${br(periodo.de)} a ${br(periodo.ate)}.xlsx`;
       }
       const blob = await gerarXlsxColorido(abas);
-      const [a, m, d] = data.split("-");
-      baixar(blob, tipo === "dia" ? `Checklist de Fotos ${d}-${m}-${a}.xlsx` : `Checklist de Fotos ${m}-${a}.xlsx`);
+      baixar(blob, arquivo);
       toast.success("Planilha gerada", { id: "export-checklist" });
     } catch (e) {
       toast.error((e as Error).message, { id: "export-checklist" });
@@ -231,6 +246,37 @@ function VisaoDoDia() {
         >
           {exportando === "mes" ? <Loader2 size={14} className="animate-spin" /> : <FileSpreadsheet size={14} />}
           Excel do mês (uma aba por dia)
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2">
+        <span className="text-sm font-medium">Período:</span>
+        <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          de
+          <input
+            type="date"
+            value={periodo.de}
+            max={periodo.ate || undefined}
+            onChange={(e) => setPeriodo((p) => ({ ...p, de: e.target.value }))}
+            className="rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground"
+          />
+        </label>
+        <label className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          até
+          <input
+            type="date"
+            value={periodo.ate}
+            min={periodo.de || undefined}
+            onChange={(e) => setPeriodo((p) => ({ ...p, ate: e.target.value }))}
+            className="rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground"
+          />
+        </label>
+        <button
+          onClick={() => exportar("periodo")}
+          disabled={exportando !== null}
+          className="inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-sm hover:bg-accent disabled:opacity-50"
+        >
+          {exportando === "periodo" ? <Loader2 size={14} className="animate-spin" /> : <FileSpreadsheet size={14} />}
+          Excel do período (uma aba por dia)
         </button>
       </div>
 
