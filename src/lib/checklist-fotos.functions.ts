@@ -89,6 +89,49 @@ async function encarregado(id: string) {
   return data;
 }
 
+/** Grava a imagem do checklist como foto da pasta do dia do encarregado. */
+async function salvarImagemNaPasta(encarregadoId: string, dia: string, base64: string) {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+  const messageId = `checklist-${encarregadoId}-${dia}`;
+  const { data: antigas } = await supabaseAdmin
+    .from("fotos")
+    .select("id, storage_path")
+    .eq("message_id", messageId);
+  for (const f of antigas ?? []) {
+    if (f.storage_path) await supabaseAdmin.storage.from(BUCKET).remove([f.storage_path]);
+    await supabaseAdmin.from("fotos").delete().eq("id", f.id);
+  }
+
+  const storagePath = `${encarregadoId}/${dia}/checklist-${Date.now()}.png`;
+  const { error: upErr } = await supabaseAdmin.storage
+    .from(BUCKET)
+    .upload(storagePath, bytes, { contentType: "image/png", upsert: true });
+  if (upErr) throw new Error(upErr.message);
+  const { data: assinada } = await supabaseAdmin.storage
+    .from(BUCKET)
+    .createSignedUrl(storagePath, 60 * 60 * 24 * 365 * 10); // 10 anos, como o upload manual
+  const { error: insErr } = await supabaseAdmin.from("fotos").insert({
+    encarregado_id: encarregadoId,
+    message_id: messageId,
+    data_envio: new Date().toISOString(),
+    data_pasta: dia,
+    storage_path: storagePath,
+    storage_url: assinada?.signedUrl ?? null,
+    mime_type: "image/png",
+    tamanho_bytes: bytes.length,
+    remetente_nome: "Checklist de fotos (sistema)",
+    caption: "Checklist de fotos do dia",
+    status: "processada",
+  });
+  if (insErr) {
+    await supabaseAdmin.storage.from(BUCKET).remove([storagePath]);
+    throw new Error(insErr.message);
+  }
+}
+
 // ---------- Tipos ----------
 
 export const obterTiposChecklist = createServerFn({ method: "GET" })
@@ -241,6 +284,18 @@ export const enviarChecklistNoGrupo = createServerFn({ method: "POST" })
     }
     if (!ok) throw new Error(`O WhatsApp não aceitou o envio (${erro}).`);
 
+    // A instância de fotos ignora o que ela mesma manda (webhook exclui
+    // wasSentByApi), então a imagem enviada não virava foto da pasta. Pedido de
+    // 17/12: guardar a imagem do checklist na pasta do dia do encarregado. Um
+    // reenvio no mesmo dia substitui a imagem anterior.
+    let salvaNaPasta = true;
+    try {
+      await salvarImagemNaPasta(enc.id, data.data, puro);
+    } catch (e) {
+      salvaNaPasta = false;
+      console.error("[checklist] imagem enviada, mas não foi salva na pasta:", e);
+    }
+
     const caminho = caminhoDia(data.data, enc.id);
     const atual = await lerJson<ChecklistDia>(caminho);
     if (atual) {
@@ -248,7 +303,7 @@ export const enviarChecklistNoGrupo = createServerFn({ method: "POST" })
       atual.atualizado_por = atual.atualizado_por ?? quem;
       await gravarJson(caminho, atual);
     }
-    return { ok: true, grupo: enc.grupo_whatsapp_nome ?? null };
+    return { ok: true, grupo: enc.grupo_whatsapp_nome ?? null, salvaNaPasta };
   });
 
 // ---------- Visão geral e exportação ----------

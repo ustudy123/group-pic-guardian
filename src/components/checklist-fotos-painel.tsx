@@ -223,7 +223,13 @@ export function ChecklistFotosPainel({
         : "📋 Checklist de fotos de hoje — tudo enviado. Obrigado!";
       const r = await enviar({ data: { encarregadoId, data, imagemBase64: base64, legenda } });
       setChecklist((c) => (c ? { ...c, enviado_grupo_em: new Date().toISOString() } : c));
-      toast.success(`Checklist enviado no grupo${r.grupo ? ` "${r.grupo}"` : ""}`);
+      toast.success(
+        `Checklist enviado no grupo${r.grupo ? ` "${r.grupo}"` : ""}` +
+          (r.salvaNaPasta ? " e salvo na pasta do dia" : ""),
+      );
+      if (!r.salvaNaPasta) toast.warning("A imagem foi enviada, mas não foi salva na pasta do dia.");
+      // A imagem aparece entre as fotos da pasta.
+      void qc.invalidateQueries({ queryKey: ["fotos-dia"] });
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
